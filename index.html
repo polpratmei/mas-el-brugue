@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<title>Mas el Brugué</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#97a24c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="El Brugué">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@400;500&family=Figtree:wght@400;600;700&display=swap">
+<style id="est">
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;background:#97a24c;color:#1c1a16;font:17px/1.5 Figtree,system-ui,sans-serif;overflow:auto}
+#porta{min-height:100%;display:grid;align-content:center;justify-items:center;gap:14px;padding:calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));max-width:430px;margin:auto}
+#porta img{width:148px;height:148px;border-radius:34px}
+#porta h1{font:400 42px/1.1 "EB Garamond",Georgia,serif;margin:0;color:#fff;text-shadow:0 1px 6px #0004}
+#porta form,#inst{background:#fff;border-radius:10px;padding:18px 16px;width:100%;display:grid;gap:12px}
+label{font-weight:600}input{font:inherit;font-size:18px;width:100%;min-height:50px;border:2px solid #d9cbbd;border-radius:4px;padding:8px 12px;background:#fff;color:#1c1a16}
+button{font:600 18px Figtree,system-ui,sans-serif;min-height:52px;border:0;border-radius:4px;background:#a5642d;color:#fff;cursor:pointer}button:disabled{opacity:.6}
+#veure{background:none;color:#8f5424;min-height:44px;font-size:16px;justify-self:start;padding:0}
+#avis{margin:0;color:#b32a1c;font-weight:600}#avis:empty{display:none}#inst p{margin:0}[hidden]{display:none!important}
+:focus-visible{outline:3px solid #1c1a16;outline-offset:2px}
+</style>
+</head>
+<body>
+<div id="porta">
+  <img src="icons/icon-512.png" alt="">
+  <h1>Mas el Brugué</h1>
+  <form id="f" hidden>
+    <label for="c">Contrasenya</label>
+    <input id="c" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+    <button id="veure" type="button">Mostra la contrasenya</button>
+    <p id="avis" role="alert"></p>
+    <button id="obre">Entra</button>
+  </form>
+  <div id="inst" hidden><p id="com"></p><button id="ins" type="button" hidden>Instal·la l’app</button></div>
+</div>
+<script>
+{
+const $=i=>document.getElementById(i),d64=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+window.FITXERS={};
+/* ---------- xifratge: AES-256-CBC + HMAC-SHA256, clau amb PBKDF2-SHA256. Fitxer: IV (16) + HMAC (32) + dades ---------- */
+async function claus(c,m){
+  const b=await crypto.subtle.importKey('raw',new TextEncoder().encode(c),'PBKDF2',false,['deriveBits']);
+  const k=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:d64(m.salt),iterations:m.iter},b,512);
+  return{enc:await crypto.subtle.importKey('raw',k.slice(0,32),'AES-CBC',false,['decrypt']),mac:await crypto.subtle.importKey('raw',k.slice(32),{name:'HMAC',hash:'SHA-256'},false,['verify'])};
+}
+async function obre(k,b){
+  b=new Uint8Array(b);const iv=b.slice(0,16),ct=b.subarray(48),t=new Uint8Array(16+ct.length);t.set(iv);t.set(ct,16);
+  if(!await crypto.subtle.verify('HMAC',k.mac,b.slice(16,48),t))throw Error('clau');
+  return crypto.subtle.decrypt({name:'AES-CBC',iv},k.enc,ct);
+}
+async function baixa(n){const r=await fetch('contingut/'+n);if(!r.ok)throw Error('xarxa');return r}
+/* les fotos van en tres trossos perquè cap fitxer sigui massa gran */
+const TROSSOS={fotos:3};
+async function paquet(k,n){
+  const p=TROSSOS[n]?Array.from({length:TROSSOS[n]},(_,i)=>n+'-'+(i+1)+'.enc'):[n+'.enc'];
+  const b=await obre(k,await new Blob(await Promise.all(p.map(async f=>(await baixa(f)).arrayBuffer()))).arrayBuffer()),l=new DataView(b).getUint32(0,true),ix=JSON.parse(new TextDecoder().decode(new Uint8Array(b,4,l)));
+  return Object.fromEntries(Object.entries(ix).map(([f,[o,m,t]])=>[f,new Blob([new Uint8Array(b,4+l+o,m)],{type:t})]));
+}
+/* ---------- la clau es recorda en aquest mòbil; no se'n pot treure la contrasenya ---------- */
+const bd=(mode,f)=>new Promise((s,n)=>{const o=indexedDB.open('brugue',1);o.onupgradeneeded=()=>o.result.createObjectStore('k');o.onerror=()=>n(o.error);o.onsuccess=()=>{const t=o.result.transaction('k',mode),q=f(t.objectStore('k'));t.oncomplete=()=>{o.result.close();s(q.result)};t.onerror=()=>n(t.error)}});
+window.BLOQUEJA=async()=>{try{await bd('readwrite',s=>s.delete('clau'))}catch{}location.replace(location.pathname)};
+/* ---------- obrir l'app ---------- */
+async function entra(k){
+  const N=await paquet(k,'nucli'),a=JSON.parse(await N['app.json'].text());
+  const url=o=>{for(const[n,b]of Object.entries(o))FITXERS[n]=URL.createObjectURL(b)};delete N['app.json'];url(N);
+  window.VEU=async l=>URL.createObjectURL((await paquet(k,'veu-'+l))['veu.mp3']);
+  $('est').textContent=a.css.replace('url(milu.webp)','url('+FITXERS['milu.webp']+')');
+  document.body.innerHTML=a.cos.replace('src="mapa.webp"','src="'+FITXERS['mapa.webp']+'"');
+  for(const j of a.js){const s=document.createElement('script');s.textContent=j;document.body.append(s)}
+  (async function fotos(i=0){try{url(await paquet(k,'fotos'));window.PINTA?.()}catch{if(i<4)setTimeout(()=>fotos(i+1),4000)}})();
+  navigator.serviceWorker?.ready.then(()=>{window.SENSE=true}).catch(()=>{});navigator.storage?.persist?.().catch(()=>{});
+}
+function demana(t=''){$('f').hidden=false;$('avis').textContent=t;instalacio()}
+async function comprova(k,m){return new TextDecoder().decode(await obre(k,d64(m.check)))==='BRUGUE-OK'}
+let falla=0;
+$('f').addEventListener('submit',async e=>{
+  e.preventDefault();const c=$('c').value,b=$('obre');if(!c)return;b.disabled=true;b.textContent='Obrint…';$('avis').textContent='';
+  try{
+    const m=await(await baixa('meta.json')).json(),k=await claus(c,m);
+    if(!await comprova(k,m))throw Error('clau');
+    try{await bd('readwrite',s=>s.put(k,'clau'))}catch{}
+    await entra(k);
+  }catch(x){
+    if(x.message==='clau'){falla++;if(falla>2)await new Promise(s=>setTimeout(s,Math.min(30,2**(falla-2))*1000))}
+    if($('obre')){b.disabled=false;b.textContent='Entra';$('avis').textContent=x.message==='clau'?'Aquesta contrasenya no és correcta.':'No s’ha pogut obrir. Comprova que tens internet i torna-ho a provar.';$('c').select()}
+  }
+});
+$('veure').onclick=()=>{const v=$('c').type==='password';$('c').type=v?'text':'password';$('veure').textContent=v?'Amaga la contrasenya':'Mostra la contrasenya'};
+/* ---------- instal·lar ---------- */
+let dem=null;
+function instalacio(){
+  if(!$('inst')||matchMedia('(display-mode:standalone)').matches||navigator.standalone)return;
+  const ios=/iPhone|iPad|iPod/.test(navigator.userAgent),and=/Android/.test(navigator.userAgent);
+  $('inst').hidden=!(ios||and||dem);$('ins').hidden=!dem;
+  $('com').textContent=ios?'Per tenir-la com una app: a Safari, toca Compartir i després «Afegir a la pantalla d’inici».':dem?'Posa-la a la pantalla d’inici, com qualsevol altra app.':'Per tenir-la com una app: a Chrome, obre el menú ⋮ i toca «Instal·la l’aplicació» o «Afegeix a la pantalla d’inici».';
+}
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();dem=e;if(!$('f')?.hidden)instalacio()});
+$('ins').onclick=async()=>{if(!dem)return;dem.prompt();await dem.userChoice;dem=null;instalacio()};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+/* ---------- arrencada ---------- */
+(async()=>{
+  if(!window.crypto?.subtle)return demana('Obre l’app amb l’enllaç que comença per https.');
+  let k;try{k=await bd('readonly',s=>s.get('clau'))}catch{}
+  if(!k)return demana();
+  try{const m=await(await baixa('meta.json')).json();if(!await comprova(k,m))throw Error('clau')}
+  catch(x){return demana(x.message==='clau'?'La contrasenya ha canviat. Escriu la nova.':'No s’ha pogut obrir. Comprova que tens internet i torna-ho a provar.')}
+  try{await entra(k)}catch{if($('f'))demana('No s’ha pogut obrir. Tanca l’app i torna-la a obrir.')}
+})();
+}
+</script>
+</body>
+</html>
